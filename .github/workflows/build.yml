@@ -1,0 +1,122 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Motor C++ real (engine.cpp) com a API Win32 simulada + sanitizers. Independente: não bloqueia o exe,
+  # mas se falhar mostra a cruz vermelha no workflow (memória, corridas de threads, matemática).
+  native-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testes do motor com ASan/UBSan e TSan
+        run: |
+          set -e
+          sudo sysctl -w vm.mmap_rnd_bits=28 || true
+          cd native
+          for t in test_main test_fuzz test_math; do
+            g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/$t.cpp -pthread -o /tmp/$t
+            /tmp/$t
+          done
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Itests/winmock -Isrc tests/test_engine_sim.cpp -pthread -o /tmp/sim_asan
+          ASAN_OPTIONS=detect_leaks=0 /tmp/sim_asan
+          g++ -std=c++17 -O1 -g -fsanitize=thread -Itests/winmock -Isrc tests/test_engine_sim.cpp -pthread -o /tmp/sim_tsan
+          TSAN_OPTIONS=halt_on_error=1 /tmp/sim_tsan
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Verificar XAML contra o código (bindings, comandos, eventos, recursos)
+        run: python tools/check_xaml.py
+
+      - name: Fonte da marca (Audiowide, OFL) - se falhar, a app usa Bahnschrift/Segoe UI
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src/SmoothAim.App/Assets/Fonts | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/fonts/main/ofl/audiowide/Audiowide-Regular.ttf" -OutFile src/SmoothAim.App/Assets/Fonts/Audiowide-Regular.ttf
+
+      - name: Motor nativo C++ (configurar e compilar, x64 Release)
+        run: |
+          cmake -S native -B native/build -A x64
+          cmake --build native/build --config Release
+
+      - name: Testes do motor C++ (filtros, matemática vs teoria, fuzz, cliques)
+        run: ctest --test-dir native/build -C Release --output-on-failure
+
+      - name: Copiar SmoothAimEngine.dll para a app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src/SmoothAim.App/native | Out-Null
+          Copy-Item native/build/Release/SmoothAimEngine.dll src/SmoothAim.App/native/SmoothAimEngine.dll
+
+      - name: Testes C# (perfis, backup/restore, DPI, interop)
+        run: dotnet test tests/SmoothAim.Core.Tests -c Release
+
+      - name: Publicar SmoothAim.exe (self-contained, ficheiro único, win-x64)
+        run: >
+          dotnet publish src/SmoothAim.App/SmoothAim.App.csproj -c Release -r win-x64
+          --self-contained true -p:PublishSingleFile=true -o publish
+          -p:Version=1.0.${{ github.run_number }} -p:UpdateRepo=${{ github.repository }}
+
+      # Corre o exe SOZINHO, numa pasta vazia e com extração nova: prova que o motor nativo está mesmo embebido.
+      - name: Teste do exe isolado (motor embebido, todas as entradas nativas)
+        shell: pwsh
+        run: |
+          $iso = Join-Path $env:RUNNER_TEMP 'iso'
+          New-Item -ItemType Directory -Force $iso | Out-Null
+          Copy-Item publish/SmoothAim.exe $iso/
+          $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:RUNNER_TEMP 'extract'
+          $report = Join-Path $iso 'selftest.txt'
+          $p = Start-Process -FilePath (Join-Path $iso 'SmoothAim.exe') -ArgumentList '--selftest',$report -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { throw "selftest falhou (exit $($p.ExitCode))" }
+
+      - name: Juntar o Raw Accel ao pacote
+        shell: pwsh
+        run: Copy-Item third_party/RawAccel publish/RawAccel -Recurse
+
+      - name: Artifact SmoothAim.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmoothAim
+          path: publish
+          if-no-files-found: error
+
+      # Janela real no Windows: XAML/estilos/bindings, páginas, comandos, matemática do DPI, perfis, SPI do Windows e,
+      # se o ambiente permitir, movimento e clique REAIS (SendInput) até às estatísticas. Não bloqueia a publicação
+      # (variante de teste compilada à parte), mas o resultado aparece no resumo do workflow.
+      - name: Teste de interface no Windows real
+        id: uitest
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          dotnet publish src/SmoothAim.App/SmoothAim.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:WithUiTest=true -o uitest
+          $report = Join-Path $PWD 'uitest.txt'
+          $p = Start-Process -FilePath uitest/SmoothAim.exe -ArgumentList '--uitest',$report -Wait -PassThru
+          if (Test-Path $report) {
+            Get-Content $report
+            Add-Content $env:GITHUB_STEP_SUMMARY ("### Teste de interface (Windows real)`n" + '```' + "`n" + (Get-Content $report -Raw) + '```')
+          }
+          if ($p.ExitCode -ne 0) { throw "teste de interface falhou (exit $($p.ExitCode))" }
+
+      - name: Publicar versão (atualização automática)
+        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${{ github.run_number }}" publish/SmoothAim.exe --title "GODΛL AIM 1.0.${{ github.run_number }}" --notes "Build automático" --latest
