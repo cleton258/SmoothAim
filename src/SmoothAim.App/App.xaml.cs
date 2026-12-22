@@ -7,6 +7,8 @@ namespace SmoothAim.App;
 public partial class App : Application
 {
     private Mutex? _single;
+    private EventWaitHandle? _showSignal;
+    internal static bool SessionIsEnding { get; private set; }
     private static bool _testMode = false;
     internal static readonly List<string> TestErrors = new();
 
@@ -38,10 +40,20 @@ public partial class App : Application
 #endif
 
         _single = new Mutex(true, "SmoothAim.SingleInstance", out bool created);
-        if (!created) { MessageBox.Show("O GODΛL AIM já está em execução.", "GODΛL AIM"); Shutdown(); return; }
+        if (!created)
+        {
+            // Já está a correr (talvez oculto): pede à primeira instância para mostrar a janela.
+            if (EventWaitHandle.TryOpenExisting("SmoothAim.Show", out var signal)) { signal.Set(); signal.Dispose(); }
+            Shutdown();
+            return;
+        }
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "SmoothAim.Show");
 
         _ = CheckUpdateAsync();
         var window = new MainWindow();
+        ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(window.ShowFromHidden), null, Timeout.Infinite, false);
+        SessionEnding += (_, _) => SessionIsEnding = true;
+        if (e.Args.Contains("--hidden")) return;   // arranca sem janela nem ícone na barra de tarefas
         window.Show();
         if (e.Args.Contains("--minimized")) window.WindowState = WindowState.Minimized;
     }

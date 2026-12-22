@@ -14,6 +14,34 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel();
         DataContext = _vm;
+
+        // Nunca maior que o ecrã: senão a barra de título fica fora da vista (ecrãs pequenos ou escala 125/150%).
+        var area = SystemParameters.WorkArea;
+        Width = Math.Min(Width, area.Width);
+        Height = Math.Min(Height, area.Height);
+        StateChanged += (_, _) => OnWindowStateChanged();
+    }
+
+    private void OnWindowStateChanged()
+    {
+        bool max = WindowState == WindowState.Maximized;
+        var b = SystemParameters.WindowResizeBorderThickness;
+        // Com WindowChrome, a janela maximizada sai uns pixéis para fora do ecrã: compensar.
+        RootPanel.Margin = max ? new Thickness(b.Left + 4, b.Top + 4, b.Right + 4, b.Bottom + 4) : new Thickness(0);
+        MaxButton.Content = max ? "\uE923" : "\uE922";
+    }
+
+    private void OnHide(object sender, RoutedEventArgs e) => Hide();   // sai da barra de tarefas; o processo continua
+    private void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void OnMaximize(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    public void ShowFromHidden()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
     }
 
     private void OnLabelClick(object sender, MouseButtonEventArgs e)
@@ -45,6 +73,9 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        // Ao desligar o Windows mantém-se tudo; ao fechar pelo utilizador retiram-se os filtros.
+        if (!App.SessionIsEnding && _vm.RemoveAllFilters() is string error)
+            MessageBox.Show("Não foi possível retirar todos os filtros:\n" + error, "GODΛL AIM", MessageBoxButton.OK, MessageBoxImage.Warning);
         _vm.Dispose();   // pára o motor e guarda o estado
         base.OnClosing(e);
     }

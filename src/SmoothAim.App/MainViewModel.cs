@@ -136,6 +136,41 @@ public sealed class MainViewModel : Observable, IDisposable
     }
     public string RawAccelDir { get => _rawAccelDir; set => Set(ref _rawAccelDir, value); }
 
+    // Definições do Windows tal como estavam antes de a app as alterar (usadas ao fechar).
+    private static string BeforeFile => System.IO.Path.Combine(AppPaths.Root, "windows-antes.json");
+
+    /// <summary>Retira tudo o que a app aplicou: motor, Raw Accel e definições do rato. Devolve o erro, se houver.</summary>
+    public string? RemoveAllFilters()
+    {
+        var errors = new List<string>();
+        _filterOn = false; _dpiOn = false; _sX = _sY = 1;
+        PushFilter(); PushScale();
+        StopEngine();
+
+        try
+        {
+            if (System.IO.File.Exists(GamesOnFile))
+            {
+                new RawAccel(System.IO.File.ReadAllText(GamesDirFile)).Restore();
+                System.IO.File.Delete(GamesOnFile);
+            }
+        }
+        catch (Exception ex) { errors.Add("Raw Accel: " + ex.Message); App.Log(ex.ToString()); }
+
+        try
+        {
+            if (System.IO.File.Exists(BeforeFile))
+            {
+                var before = System.Text.Json.JsonSerializer.Deserialize<MouseSettings>(System.IO.File.ReadAllText(BeforeFile));
+                if (before != null) _mouse.Apply(before);
+                System.IO.File.Delete(BeforeFile);
+            }
+        }
+        catch (Exception ex) { errors.Add("Windows: " + ex.Message); App.Log(ex.ToString()); }
+
+        return errors.Count == 0 ? null : string.Join("\n", errors);
+    }
+
     private void Games(Action<RawAccel> action, string done)
     {
         try
@@ -412,6 +447,8 @@ public sealed class MainViewModel : Observable, IDisposable
             var target = DisableAcceleration
                 ? MouseSettings.NoAcceleration(PointerPosition)
                 : current with { PointerSpeed = MouseSettings.PositionToSpi(PointerPosition) };
+            if (!System.IO.File.Exists(BeforeFile))
+                System.IO.File.WriteAllText(BeforeFile, System.Text.Json.JsonSerializer.Serialize(current));
             _mouse.Apply(target);   // backup automático antes de escrever; sem reiniciar o Windows
             RefreshWindowsSettings();
             return true;
@@ -461,6 +498,7 @@ public sealed class MainViewModel : Observable, IDisposable
         try
         {
             _mouse.RestoreWindowsDefaults();   // predefinições do Windows (aceleração ON, 6/11), com backup
+            System.IO.File.Delete(BeforeFile);   // escolha explícita do utilizador: não repor outra coisa ao fechar
             _loading = true;
             ApplyToUi(new AppSettings { Algorithm = FilterAlgorithm.Ema, Smooth = 1, PointerSpeedPosition = 6, DisableAcceleration = false });
             _loading = false;
