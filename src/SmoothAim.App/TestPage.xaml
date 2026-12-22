@@ -1,0 +1,65 @@
+<UserControl x:Class="SmoothAim.App.TestPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Margin="16,0,16,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="360"/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+
+    <Border Style="{StaticResource Card}" Padding="20">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+          <TextBlock Style="{StaticResource PageTitle}" Text="Buffer do rato"/>
+          <TextBlock Text="{Binding BufferState}" Foreground="{StaticResource Ok}" FontWeight="Bold" Margin="0,8,0,8"/>
+          <TextBox Text="{Binding BufferInput, UpdateSourceTrigger=PropertyChanged}"/>
+          <ItemsControl ItemsSource="{Binding BufferPresets}" Margin="0,6,0,0">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate><DataTemplate>
+              <Button Content="{Binding}" Tag="{Binding}" Click="OnBufferPreset" Padding="9,3" Margin="0,0,6,6" FontSize="11"/>
+            </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <UniformGrid Columns="2">
+            <Button Style="{StaticResource PrimaryButton}" Content="Gravar valor" Command="{Binding ApplyBufferCommand}" Margin="0,0,6,0"/>
+            <Button Content="Repor original" Command="{Binding RestoreBufferCommand}"/>
+          </UniformGrid>
+          <TextBlock Text="{Binding BufferMessage}" Foreground="{StaticResource Warn}" TextWrapping="Wrap" FontSize="12" Margin="0,8,0,0"/>
+          <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0" Text="Predefinição: 100. Um valor menor não garante menos input lag; demasiado baixo pode perder movimentos. Pede permissão de administrador e exige reiniciar."/>
+
+          <TextBlock Style="{StaticResource Section}" Text="HISTÓRICO (ANTES E DEPOIS)"/>
+          <ItemsControl ItemsSource="{Binding History}">
+            <ItemsControl.ItemTemplate><DataTemplate>
+              <TextBlock Text="{Binding}" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+            </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+    <Grid Grid.Column="2">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="12"/><RowDefinition/></Grid.RowDefinitions>
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <Grid>
+            <TextBlock Style="{StaticResource PageTitle}" Text="Sensor e input lag"/>
+            <Button HorizontalAlignment="Right" Style="{StaticResource PrimaryButton}" Content="Iniciar" Width="100" Command="{Binding StartMoveCommand}"/>
+          </Grid>
+          <TextBlock Text="{Binding MoveText}" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="90"/>
+          <TextBlock Style="{StaticResource Caption}" Text="Mede a chegada dos relatórios ao programa. O atraso total até ao ecrã só se mede com hardware (câmara de alta velocidade ou LDAT)."/>
+        </StackPanel>
+      </Border>
+      <Border Grid.Row="2" Style="{StaticResource Card}">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Precisão"/>
+            <Button HorizontalAlignment="Right" Content="Começar" Width="100" Click="OnStartAim"/>
+          </Grid>
+          <TextBlock DockPanel.Dock="Top" Text="{Binding AimText}" TextWrapping="Wrap" Margin="0,6,0,8"/>
+          <Border Background="{StaticResource Field}" CornerRadius="10" ClipToBounds="True">
+            <Canvas x:Name="Arena" Background="Transparent" MouseLeftButtonDown="OnArenaClick" Cursor="Cross">
+              <Ellipse x:Name="Target" Width="34" Height="34" Fill="{StaticResource Danger}" Stroke="White" StrokeThickness="2" Visibility="Collapsed" IsHitTestVisible="False"/>
+              <Ellipse x:Name="Dot" Width="6" Height="6" Fill="White" Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Canvas>
+          </Border>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>
